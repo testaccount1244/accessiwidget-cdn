@@ -20,7 +20,7 @@
   const BRAND     = (SCRIPT && SCRIPT.getAttribute('data-brand'))     || 'AccessiWidget';
   const BRAND_URL = (SCRIPT && SCRIPT.getAttribute('data-brand-url')) || 'https://accessiwidget.io';
   const SYMBOL    = (SCRIPT && SCRIPT.getAttribute('data-symbol'))    || 'accessibility';
-  const API_URL   = 'https://accessiwidget.io/validate.php';
+  const API_URL = 'http://s677408427.onlinehome.us/validate.php';
 
   /* ── Symbol SVG map ─────────────────────────────────────── */
   const SYMBOL_SVGS = {
@@ -53,32 +53,38 @@
     } catch { return null; }
   }
 
-  function setCached(active, plan) {
-    try { localStorage.setItem(CACHE_KEY, JSON.stringify({ active, plan, ts: Date.now() })); } catch {}
-  }
+function setCached(active, plan, brandName, brandUrl) {
+  try { localStorage.setItem(CACHE_KEY, JSON.stringify({ active, plan, brandName, brandUrl, ts: Date.now() })); } catch {}
+}
 
-  async function validate() {
-    const cached = getCached();
-    if (cached !== null) { if (cached.active) initWidget(); return; }
-    try {
-      const ctrl = new AbortController();
-      const tid  = setTimeout(() => ctrl.abort(), 4000); // 4-second timeout
-      const res  = await fetch(API_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key: KEY, domain: location.hostname }),
-        signal: ctrl.signal,
-      });
-      clearTimeout(tid);
-      const data = await res.json();
-      setCached(data.active, data.plan);
-      if (data.active) initWidget();
-    } catch {
-      // Network error or timeout — fail open so customer sites stay accessible
-      setCached(true, 'unknown');
-      initWidget();
-    }
+async function validate() {
+  const cached = getCached();
+  if (cached !== null) {
+    if (cached.active) initWidget(cached.brandName, cached.brandUrl);
+    return;
   }
+  try {
+    const ctrl = new AbortController();
+    const tid  = setTimeout(() => ctrl.abort(), 4000);
+    const res  = await fetch(API_URL, {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({ key: KEY, domain: location.hostname }),
+      signal:  ctrl.signal,
+    });
+    clearTimeout(tid);
+    const data = await res.json();
+    // Use server-enforced branding; fall back to HTML attributes only if server didn't send them
+    const resolvedBrandName = data.brand_name || BRAND;
+    const resolvedBrandUrl  = data.brand_url  || BRAND_URL;
+    setCached(data.active, data.plan, resolvedBrandName, resolvedBrandUrl);
+    if (data.active) initWidget(resolvedBrandName, resolvedBrandUrl);
+  } catch {
+    // Network error or timeout — fail open, use HTML attributes as fallback
+    setCached(true, 'unknown', BRAND, BRAND_URL);
+    initWidget(BRAND, BRAND_URL);
+  }
+}
 
   /* ── Prefs ───────────────────────────────────────────────── */
   function loadPrefs() { try { return JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'); } catch { return {}; } }
@@ -522,7 +528,9 @@ body.aw-large-cursor, body.aw-large-cursor * {
   }
 
   /* ── DOM construction ────────────────────────────────────── */
-  function buildDOM() {
+  function buildDOM(brandName, brandUrl) {
+  brandName = brandName || BRAND;
+  brandUrl  = brandUrl  || BRAND_URL;
     const posMap = { 'bottom-right':'aw-br','bottom-left':'aw-bl','top-right':'aw-tr','top-left':'aw-tl' };
     const wrap = document.createElement('div');
     wrap.id = 'aw-widget';
@@ -597,9 +605,10 @@ body.aw-large-cursor, body.aw-large-cursor * {
   <div id="aw-footer">
     <div id="aw-footer-brand">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M9 9h6l-1 5H9zM12 14l-1 5"/><circle cx="12" cy="4.5" r="1" fill="currentColor" stroke="none"/></svg>
-      Web Accessibility by <strong id="aw-brand-name">${BRAND}</strong>
+      Web Accessibility by <strong id="aw-brand-name">${brandName}</strong>
     </div>
-    <a id="aw-footer-learn" href="${BRAND_URL}" target="_blank" rel="noopener">Learn More &rsaquo;</a>
+    <a id="aw-footer-learn" href="${brandUrl}" target="_blank" rel="noopener">Learn More &rsaquo;</a>
+
   </div>
 </div>`;
 
@@ -829,7 +838,7 @@ body.aw-large-cursor, body.aw-large-cursor * {
         <p><strong>Standard:</strong> We aim to conform to <strong>WCAG 2.1 Level AA</strong>. This widget provides user-controlled tools as a good-faith effort toward compliance.</p>
         <p><strong>Privacy:</strong> This widget stores your preferences locally in your browser only. No personal data, cookies, or PII is collected or transmitted. Fully GDPR and CCPA compliant.</p>
         <p><strong>Feedback:</strong> We welcome your feedback on accessibility. Please contact the site owner with any issues.</p>
-        <p style="font-size:11px;color:#aaa;margin-top:12px">Powered by <a href="${BRAND_URL}" target="_blank" rel="noopener" style="color:#aaa">${BRAND}</a></p>
+<p style="font-size:11px;color:#aaa;margin-top:12px">Powered by <a href="${brandUrl}" target="_blank" rel="noopener" style="color:#aaa">${brandName}</a></p>
       </div>`;
     document.body.appendChild(ov);
     ov.addEventListener('click', e => { if (e.target === ov) ov.remove(); });
@@ -837,12 +846,11 @@ body.aw-large-cursor, body.aw-large-cursor * {
   }
 
   /* ── Init ────────────────────────────────────────────────── */
-  function initWidget() {
-    injectStyles();
-    const prefs = loadPrefs();
-    applyAllPrefs(prefs);
-
-    const wrap = buildDOM();
+  function initWidget(brandName, brandUrl) {
+  injectStyles();
+  const prefs = loadPrefs();
+  applyAllPrefs(prefs);
+  const wrap = buildDOM(brandName, brandUrl);
     renderProfiles(prefs, wrap);
     renderTileGroup(prefs, wrap, '#aw-content-adj', CONTENT_ADJ);
     renderTileGroup(prefs, wrap, '#aw-visual-adj',  VISUAL_ADJ);
